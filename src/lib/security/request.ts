@@ -141,6 +141,24 @@ function warnUnconfiguredOnce(env: IpEnv) {
 }
 
 /**
+ * On Cloud Run, Google's front end appends the address it saw to
+ * x-forwarded-for, after anything the visitor sent, so the first entry can
+ * be forged and the last one cannot. A Google Cloud load balancer in front
+ * of the service adds its own address after that: set TRUSTED_PROXY_HOPS=1
+ * to step over it.
+ * https://cloud.google.com/run/docs/reference/container-contract#request-headers
+ */
+function cloudRunAddress(value: string | null, env: IpEnv): string | null {
+  const entries = (value ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+  const hops = Number.parseInt(env.TRUSTED_PROXY_HOPS ?? "0", 10);
+
+  return entries[entries.length - 1 - (hops > 0 ? hops : 0)] ?? null;
+}
+
+/**
  * The headers that carry the visitor's address, most trustworthy first.
  *
  * On Vercel, x-vercel-forwarded-for and x-real-ip are written by Vercel
@@ -150,10 +168,15 @@ function warnUnconfiguredOnce(env: IpEnv) {
  * Anywhere else, with CLIENT_IP_HEADER set, that one header and nothing
  * else: the install's proxy writes it over whatever the visitor sent.
  *
- * Without it, those names mean nothing special and anyone could send them,
- * so the usual proxy headers are tried in turn. X-Forwarded-For is read
- * from its end (see forwardedForAddress), so what a visitor puts at its
- * start does not count, but a visitor can still send the other two.
+ * On Cloud Run (K_SERVICE), Google's front end appends the visitor's
+ * address to x-forwarded-for, so only that header is read (see
+ * cloudRunAddress).
+ *
+ * Without CLIENT_IP_HEADER (away from Vercel and Cloud Run), those names
+ * mean nothing special and anyone could send them, so the usual proxy
+ * headers are tried in turn. X-Forwarded-For is read from its end (see
+ * forwardedForAddress), so what a visitor puts at its start does not count,
+ * but a visitor can still send the other two.
  */
 export function getClientIpHeaderNames(env: IpEnv = process.env): string[] {
   if (env.VERCEL === "1") {
@@ -162,9 +185,15 @@ export function getClientIpHeaderNames(env: IpEnv = process.env): string[] {
 
   const settings = readClientIpSettings(env);
 
-  return settings
-    ? [settings.header]
-    : ["x-forwarded-for", "cf-connecting-ip", "x-real-ip"];
+  if (settings) {
+    return [settings.header];
+  }
+
+  if (env.K_SERVICE) {
+    return ["x-forwarded-for"];
+  }
+
+  return ["x-forwarded-for", "cf-connecting-ip", "x-real-ip"];
 }
 
 export function getClientIpAddress(
@@ -189,13 +218,14 @@ export function getClientIpAddress(
       : null;
   }
 
-  if (offVercel) {
+  if (offVercel && !env.K_SERVICE) {
     warnUnconfiguredOnce(env);
   }
 
   for (const name of getClientIpHeaderNames(env)) {
-    const address =
-      offVercel && name === "x-forwarded-for"
+    const address = env.K_SERVICE
+      ? cloudRunAddress(headers.get(name), env)
+      : offVercel && name === "x-forwarded-for"
         ? forwardedForAddress(headers.get(name))
         : firstAddress(headers.get(name));
 

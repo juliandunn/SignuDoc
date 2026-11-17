@@ -3,7 +3,7 @@ import { type EnvSource } from "../../utils/env.ts";
 // Which storage the app uses. Kept free of the drivers themselves so the
 // request proxy can ask without loading them.
 
-export type StorageDriver = "azure" | "blob" | "local";
+export type StorageDriver = "azure" | "blob" | "gcs" | "local";
 
 /** True when a Vercel Blob store is connected to the project. */
 export function hasBlobCredentials(env: EnvSource = process.env): boolean {
@@ -17,6 +17,8 @@ export function hasBlobCredentials(env: EnvSource = process.env): boolean {
  *   variables are common names other tooling sets too, and picking them up
  *   by themselves could switch an install away from the store its documents
  *   are in.
+ * - "gcs": a Google Cloud Storage bucket. Chosen automatically once
+ *   GCS_BUCKET is set.
  * - "blob": Vercel Blob. Chosen automatically once a Blob store is connected
  *   to the project, and always on Vercel, where there is no disk to keep
  *   files on.
@@ -32,6 +34,7 @@ export function resolveStorageDriver(
   if (
     configuredDriver === "azure" ||
     configuredDriver === "blob" ||
+    configuredDriver === "gcs" ||
     configuredDriver === "local"
   ) {
     return configuredDriver;
@@ -39,8 +42,12 @@ export function resolveStorageDriver(
 
   if (configuredDriver) {
     throw new Error(
-      `Unknown STORAGE_DRIVER "${configuredDriver}". Use "azure", "blob" or "local", or leave it unset.`,
+      `Unknown STORAGE_DRIVER "${configuredDriver}". Use "azure", "blob", "gcs" or "local", or leave it unset.`,
     );
+  }
+
+  if (env.GCS_BUCKET?.trim()) {
+    return "gcs";
   }
 
   return hasBlobCredentials(env) || env.VERCEL === "1" ? "blob" : "local";
