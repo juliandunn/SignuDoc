@@ -22,6 +22,25 @@ release says when it does.
   Signature1 is taken). A signed file whose end cannot be read is finished
   the old way, with a warning in the log.
 
+### Deployment
+
+- Deploy on Google Cloud with basic services: Cloud Run, Cloud Storage, Secret Manager and Cloud Scheduler, with Neon
+  staying the database. The new guide
+  is `docs/deploy-on-google-cloud.md`, with a `Dockerfile` and
+  `deploy/gcp/cloudbuild.yaml` that build the image, run the migrations as a
+  Cloud Run job and deploy.
+- A Cloud Storage file driver, chosen by setting `GCS_BUCKET`, and a daily
+  backup to a second bucket, chosen by setting `BACKUP_GCS_BUCKET`.
+  `npm run restore-backup` restores from either kind.
+- On Cloud Run, the visitor's address for rate limits is the one Google
+  appended to `x-forwarded-for`, which a visitor cannot forge.
+  `TRUSTED_PROXY_HOPS=1` is for a load balancer in front.
+- The Google Cloud guide schedules the webhook retries
+  (`/api/internal/webhooks`) as a daily Cloud Scheduler job, as `vercel.json`
+  does on Vercel.
+- The README's Deploy to Vercel button and its test are gone from this
+  branch; the Vercel steps remain in `docs/self-hosting.md`.
+
 ## [0.9.7] - 2026-12-04
 
 Two signers can share one email address, filled-in PDF forms keep their
@@ -776,25 +795,6 @@ order, so envelopes out for signature carry on as before. On Vercel the
 production build applies the migrations. On other hosts, run
 `npm run db:migrate` as on every deploy, and if you use webhooks, have your
 scheduler call `/api/internal/webhooks` once a day too.
-
-### Deployment
-
-- Deploy on Google Cloud with basic services: Cloud Run, Cloud Storage, Secret Manager and Cloud Scheduler, with Neon
-  staying the database. The new guide
-  is `docs/deploy-on-google-cloud.md`, with a `Dockerfile` and
-  `deploy/gcp/cloudbuild.yaml` that build the image, run the migrations as a
-  Cloud Run job and deploy.
-- A Cloud Storage file driver, chosen by setting `GCS_BUCKET`, and a daily
-  backup to a second bucket, chosen by setting `BACKUP_GCS_BUCKET`.
-  `npm run restore-backup` restores from either kind.
-- On Cloud Run, the visitor's address for rate limits is the one Google
-  appended to `x-forwarded-for`, which a visitor cannot forge.
-  `TRUSTED_PROXY_HOPS=1` is for a load balancer in front.
-- The Google Cloud guide schedules the webhook retries
-  (`/api/internal/webhooks`) as a daily Cloud Scheduler job, as `vercel.json`
-  does on Vercel.
-- The README's Deploy to Vercel button and its test are gone from this
-  branch; the Vercel steps remain in `docs/self-hosting.md`.
 
 ## [0.5.2] - 2026-11-19
 
