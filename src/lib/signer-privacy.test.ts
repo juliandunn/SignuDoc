@@ -364,6 +364,19 @@ test("an Azure Blob Storage install names Azure storage, not Vercel Blob", () =>
   assert.doesNotMatch(text, /Vercel/);
 });
 
+test("a Google Cloud Storage install names Google Cloud Storage, not Vercel Blob", () => {
+  const env = { GCS_BUCKET: "acme-signudoc", K_SERVICE: "signudoc" };
+  const deployment = resolveSignerPrivacyDeployment(env);
+
+  assert.deepEqual(deployment, { hosting: "self-hosted", storage: "gcs" });
+
+  const text = buildSignerPrivacyProcessorsText("Acme Documents", deployment);
+
+  assert.match(text, /Google Cloud Storage/);
+  assert.match(text, /the email provider \(Resend\)/);
+  assert.doesNotMatch(text, /Vercel|its own storage/);
+});
+
 test("an Azure install that sends through SMTP names neither Resend nor Vercel", () => {
   const deployment = resolveSignerPrivacyDeployment({
     AZURE_STORAGE_ACCOUNT_URL: "https://acct.blob.core.windows.net",

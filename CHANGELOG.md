@@ -25,7 +25,8 @@ release says when it does.
   docs/backup-and-restore.md.
 - On Cloud Run, rate limits use the visitor's address that Google appended
   to `x-forwarded-for`, which a visitor cannot forge. `TRUSTED_PROXY_HOPS=1`
-  is for a load balancer in front.
+  is for a load balancer in front, once the service's ingress is closed to
+  everything but that load balancer.
 
 ## [0.10.0] - 2026-12-22
 

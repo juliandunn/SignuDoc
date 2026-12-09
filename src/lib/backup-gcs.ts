@@ -1,8 +1,6 @@
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { Storage } from "@google-cloud/storage";
-
 import { type BackupStore, readKeepDays } from "./backup.ts";
 import { readEnv, type EnvSource } from "./utils/env.ts";
 
@@ -10,6 +8,9 @@ import { readEnv, type EnvSource } from "./utils/env.ts";
 // is copied to a second bucket, which should live in another project so that
 // deleting the install's project does not take the backup with it.
 // BACKUP_GCS_BUCKET names it; the backup is off until that is set.
+//
+// The Google Cloud SDK is loaded on first use, so installs on other storage
+// never load it.
 
 export type GcsBackupSettings = { bucket: string; keepDays: number };
 
@@ -37,20 +38,72 @@ function isNotFound(error: unknown): boolean {
   return (error as { code?: unknown } | null)?.code === 404;
 }
 
+/** The part of a GCS file the backup uses. Replaced by a fake in tests. */
+export type GcsBackupFile = {
+  createReadStream(): NodeJS.ReadableStream;
+  createWriteStream(options: {
+    contentType: string;
+    resumable: false;
+  }): NodeJS.WritableStream;
+  delete(options: { ignoreNotFound: boolean }): Promise<unknown>;
+  getMetadata(): Promise<[{ contentType?: string }, ...unknown[]]>;
+  save(
+    data: Buffer | string,
+    options: { contentType: string; resumable: false },
+  ): Promise<unknown>;
+};
+
+/** The part of a GCS bucket the backup uses. Replaced by a fake in tests. */
+export type GcsBackupBucket = {
+  file(name: string): GcsBackupFile;
+  getFiles(query: {
+    autoPaginate: false;
+    maxResults: number;
+    pageToken?: string;
+    prefix?: string;
+  }): Promise<
+    [
+      {
+        metadata: { size?: number | string; updated?: string };
+        name: string;
+      }[],
+      unknown,
+      ...unknown[],
+    ]
+  >;
+};
+
+async function openBucket(bucketName: string): Promise<GcsBackupBucket> {
+  const { Storage } = await import("@google-cloud/storage");
+
+  return new Storage().bucket(bucketName);
+}
+
 /** A private GCS bucket as a backup store: the app's, or the backup's. */
-export function createGcsBackupStore(bucketName: string): BackupStore {
-  const bucket = new Storage().bucket(bucketName);
+export function createGcsBackupStore(
+  bucketName: string,
+  { bucket }: { bucket?: GcsBackupBucket } = {},
+): BackupStore {
+  let opened: Promise<GcsBackupBucket> | undefined;
+
+  function getBucket(): Promise<GcsBackupBucket> {
+    opened ??= bucket ? Promise.resolve(bucket) : openBucket(bucketName);
+
+    return opened;
+  }
 
   return {
     async delete(pathnames) {
+      const resolved = await getBucket();
+
       await Promise.all(
         pathnames.map((pathname) =>
-          bucket.file(pathname).delete({ ignoreNotFound: true }),
+          resolved.file(pathname).delete({ ignoreNotFound: true }),
         ),
       );
     },
     async get(pathname) {
-      const file = bucket.file(pathname);
+      const file = (await getBucket()).file(pathname);
 
       try {
         const [metadata] = await file.getMetadata();
@@ -58,7 +111,7 @@ export function createGcsBackupStore(bucketName: string): BackupStore {
         return {
           contentType: metadata.contentType ?? "application/octet-stream",
           stream: Readable.toWeb(
-            file.createReadStream(),
+            file.createReadStream() as Readable,
           ) as ReadableStream<Uint8Array>,
         };
       } catch (error) {
@@ -70,7 +123,9 @@ export function createGcsBackupStore(bucketName: string): BackupStore {
       }
     },
     async list({ cursor, prefix }) {
-      const [files, next] = await bucket.getFiles({
+      const [files, next] = await (
+        await getBucket()
+      ).getFiles({
         autoPaginate: false,
         maxResults: 1000,
         pageToken: cursor,
@@ -89,7 +144,7 @@ export function createGcsBackupStore(bucketName: string): BackupStore {
       };
     },
     async put(pathname, body, { contentType }) {
-      const file = bucket.file(pathname);
+      const file = (await getBucket()).file(pathname);
 
       if (typeof body === "string" || Buffer.isBuffer(body)) {
         await file.save(body, { contentType, resumable: false });

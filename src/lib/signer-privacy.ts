@@ -86,7 +86,8 @@ export function resolveSignerPrivacyDeployment(
 
 /**
  * The "Who else handles it" paragraph for the built-in signer privacy notice,
- * naming Vercel and Vercel Blob only when this deployment actually uses them.
+ * naming Vercel, Vercel Blob, Azure or Google Cloud Storage only when this
+ * deployment actually uses them.
  */
 export function buildSignerPrivacyProcessorsText(
   organizationName: string | null | undefined,
@@ -117,6 +118,10 @@ export function buildSignerPrivacyProcessorsText(
 
   if (deployment.storage === "azure") {
     return `${intro} ${hostClause} and stores documents in its Microsoft Azure storage alongside its database. Any hosting, database or storage provider it uses, and ${emailProvider} when emails are sent, process your information for ${processorTarget}. Where any of those services are based in the United States and ${EEA_TRANSFER_CLAUSE.slice("where ".length)}`;
+  }
+
+  if (deployment.storage === "gcs") {
+    return `${intro} ${hostClause} and stores documents in its Google Cloud Storage alongside its database. Any hosting, database or storage provider it uses, and ${emailProvider} when emails are sent, process your information for ${processorTarget}. Where any of those services are based in the United States and ${EEA_TRANSFER_CLAUSE.slice("where ".length)}`;
   }
 
   if (deployment.storage === "blob") {
