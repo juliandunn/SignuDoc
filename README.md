@@ -225,6 +225,10 @@ DocuSign's figures are its US list prices for annual plans in November 2026: $30
 
 There is nothing to type in Vercel and no terminal to open. Until step 5 is done, email reaches only the address on your Resend account, so you can try the whole product straight away by sending a document to yourself. The [self-hosting guide](docs/self-hosting.md) covers your own domain, locking down a new install, keeping it up to date, running in the EU, and every optional setting.
 
+### Deploy to Google Cloud
+
+SignuDoc also runs in your own Google Cloud project, on Cloud Run with a private Cloud Storage bucket, Secret Manager and Cloud Scheduler, and Neon for the database. There is no button: [Deploy SignuDoc on Google Cloud](docs/deploy-on-google-cloud.md) lists every `gcloud` command, from an empty project to a running site, and `deploy/gcp/cloudbuild.yaml` builds, migrates and deploys each new version. You pay Google for what runs, with no seats, and the free plans and limits above do not apply.
+
 ### Try it on your computer
 
 With Node.js 24 and Docker:
@@ -267,6 +271,7 @@ Your install carries your organization's name, and your organization is responsi
 - [Backup and restore](docs/backup-and-restore.md): daily backups to a second Blob store, and restoring one.
 - [SOC 2 pack](docs/soc2/README.md) and [Part 11 validation pack](docs/part11/README.md): starting documents for an audit or a validation.
 - [Deploying with an AI agent](docs/deploy-with-an-agent.md): every screen of the deploy, for an agent that uses your browser.
+- [Deploy on Google Cloud](docs/deploy-on-google-cloud.md): every command, from an empty project to a running site, with backups. An agent with `gcloud` can follow [its own guide](docs/deploy-on-google-cloud-with-an-agent.md).
 - [Development](docs/development.md): running SignuDoc locally, storage, the database, email, tests and the code's layout.
 - [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md).
 
