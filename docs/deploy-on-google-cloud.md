@@ -115,7 +115,15 @@ for secret in signudoc-database-url signudoc-database-url-direct signudoc-auth-s
 done
 ```
 
-Optional: `printf '%s' "$(openssl rand -hex 16)" | gcloud secrets create signudoc-setup-token --data-file=-` and give the app access the same way, to [lock down the setup page](self-hosting.md#lock-down-a-new-install).
+Optional, to [lock down the setup page](self-hosting.md#lock-down-a-new-install) so that only someone with the token can claim the new install:
+
+```bash
+openssl rand -hex 16 | tr -d '\n' | gcloud secrets create signudoc-setup-token --data-file=-
+gcloud secrets add-iam-policy-binding signudoc-setup-token \
+  --member="serviceAccount:$RUN_SA" --role=roles/secretmanager.secretAccessor
+```
+
+Step 6 gives it to the service as `SETUP_TOKEN`. Read it with `gcloud secrets versions access latest --secret=signudoc-setup-token` when the setup page asks.
 
 ## 6. Create the service and the migration job
 
@@ -141,6 +149,13 @@ gcloud run jobs create signudoc-migrate --region="$REGION" --image="$PLACEHOLDER
   --set-secrets="DATABASE_URL=signudoc-database-url:latest,DATABASE_URL_UNPOOLED=signudoc-database-url-direct:latest" \
   --command=node --args=db/migrate.mjs \
   --max-retries=0 --task-timeout=600
+```
+
+If you made `signudoc-setup-token` in step 5, give it to the service now, before the first build, so the setup page asks for it from the start:
+
+```bash
+gcloud run services update "$SERVICE" --region="$REGION" \
+  --update-secrets=SETUP_TOKEN=signudoc-setup-token:latest
 ```
 
 Why these settings:
@@ -232,7 +247,7 @@ gcloud scheduler jobs create http signudoc-backup \
      --domain=sign.example.com --region="$REGION"
    ```
 
-   It prints the DNS records to add; the certificate is issued once they resolve. For more control (a CDN, Cloud Armor, one address for several regions), put a global external Application Load Balancer with a serverless network endpoint group in front of the service instead, and add `TRUSTED_PROXY_HOPS=1` to the service's environment, because the load balancer adds its own address to the one the app reads for rate limits.
+   It prints the DNS records to add; the certificate is issued once they resolve. For more control (a CDN, Cloud Armor, one address for several regions), put a global external Application Load Balancer with a serverless network endpoint group in front of the service instead, and then follow step 4.
 
 2. **Tell the app.**
 
@@ -241,9 +256,29 @@ gcloud scheduler jobs create http signudoc-backup \
      --update-env-vars="APP_URL=https://sign.example.com"
    ```
 
-   Also update the `--uri` of the two Scheduler jobs, or leave them on the `run.app` address, which keeps working.
+   Then the Scheduler jobs. With a domain mapping you can leave them on the `run.app` address, which keeps working. Behind a load balancer, move them to your domain now, because step 4 closes that address:
+
+   ```bash
+   for job in signudoc-retention signudoc-webhooks signudoc-backup; do
+     uri=$(gcloud scheduler jobs describe "$job" --location="$REGION" \
+       --format='value(httpTarget.uri)') || continue   # no backup job: skip it
+     gcloud scheduler jobs update http "$job" --location="$REGION" \
+       --uri="https://sign.example.com/${uri#https://*/}"
+   done
+   ```
 
 3. **Email.** Until you do this, Resend delivers only to the address on your Resend account, so you can try the whole product by sending a document to yourself. Under Settings, Organization, enter an address at your own domain; the site lists the DNS records to add and checks them for you.
+
+4. **Behind a load balancer only.** Close the service's own `run.app` address, so every request comes through the load balancer, and then tell the app that the load balancer is there:
+
+   ```bash
+   gcloud run services update "$SERVICE" --region="$REGION" \
+     --ingress=internal-and-cloud-load-balancing
+   gcloud run services update "$SERVICE" --region="$REGION" \
+     --update-env-vars=TRUSTED_PROXY_HOPS=1
+   ```
+
+   The load balancer adds its own address after the visitor's in `x-forwarded-for`, and `TRUSTED_PROXY_HOPS=1` tells the app to step over it for rate limits. Keep that order. Never set `TRUSTED_PROXY_HOPS` while the `run.app` address is still open: a request sent straight there carries no load balancer address, so the app would step over the visitor's real address and use whatever the visitor wrote before it.
 
 ## Keep it up to date
 
@@ -262,16 +297,16 @@ To deploy on every push instead, connect your repository in Cloud Build (Trigger
 
 The service reads its settings from its environment. Change one with `gcloud run services update "$SERVICE" --region="$REGION" --update-env-vars=NAME=value` (or `--update-secrets=NAME=secret:latest` for a secret). The full list is in [`.env.example`](../.env.example) and under [Optional settings](self-hosting.md#optional-settings); these are the ones that matter on Google Cloud:
 
-| Variable               | What it does                                                                                                         |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`         | The pooled Neon connection string from step 5. `DATABASE_URL_UNPOOLED` is the direct one, used by the migration job. |
-| `GCS_BUCKET`           | The file bucket. Setting it selects Cloud Storage for documents.                                                     |
-| `APP_URL`              | The site's public HTTPS address.                                                                                     |
-| `BETTER_AUTH_SECRET`   | Signs sessions.                                                                                                      |
-| `RETENTION_JOB_SECRET` | Closes the cleanup and backup routes to everyone who does not send it as a bearer token.                             |
-| `BACKUP_GCS_BUCKET`    | The backup bucket. Off until set. `BACKUP_KEEP_DAYS` changes how long copies are kept.                               |
-| `TRUSTED_PROXY_HOPS`   | `1` when a Google Cloud load balancer is in front of the service. Leave unset for `run.app` and domain mappings.     |
-| `SETUP_TOKEN`          | A secret the setup page asks for.                                                                                    |
+| Variable               | What it does                                                                                                                      |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`         | The pooled Neon connection string from step 5. `DATABASE_URL_UNPOOLED` is the direct one, used by the migration job.              |
+| `GCS_BUCKET`           | The file bucket. Setting it selects Cloud Storage for documents.                                                                  |
+| `APP_URL`              | The site's public HTTPS address.                                                                                                  |
+| `BETTER_AUTH_SECRET`   | Signs sessions.                                                                                                                   |
+| `RETENTION_JOB_SECRET` | Closes the cleanup and backup routes to everyone who does not send it as a bearer token.                                          |
+| `BACKUP_GCS_BUCKET`    | The backup bucket. Off until set. `BACKUP_KEEP_DAYS` changes how long copies are kept.                                            |
+| `TRUSTED_PROXY_HOPS`   | `1` behind a Google Cloud load balancer, once ingress is closed to it (step 10.4). Leave unset for `run.app` and domain mappings. |
+| `SETUP_TOKEN`          | A secret the setup page asks for.                                                                                                 |
 
 Vercel-only settings (`BOTID`, `CRON_SECRET`, `BLOB_*`) do nothing here.
 
@@ -300,4 +335,4 @@ Prices change and differ by region: use the [Google Cloud pricing calculator](ht
 
 ### Restricted by an organization policy
 
-If `--allow-unauthenticated` is refused with a message about `iam.allowedPolicyMemberDomains` (domain restricted sharing), your organization has to allow public access to this one service: an administrator can set that policy on the project, or you can front the service with a load balancer, which is not subject to it. Without public access, signers cannot open their links.
+If `--allow-unauthenticated` is refused with a message about `iam.allowedPolicyMemberDomains` (domain restricted sharing), your organization has to allow public access to this one service: an administrator can set that policy on the project, or you can front the service with a load balancer, which is not subject to it (see step 10.4 for the settings that go with one). Without public access, signers cannot open their links.

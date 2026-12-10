@@ -20,7 +20,8 @@ release says when it does.
   `npm run restore-backup` restores from either kind.
 - On Cloud Run, the visitor's address for rate limits is the one Google
   appended to `x-forwarded-for`, which a visitor cannot forge.
-  `TRUSTED_PROXY_HOPS=1` is for a load balancer in front.
+  `TRUSTED_PROXY_HOPS=1` is for a load balancer in front, once the service's
+  ingress is closed to everything but that load balancer.
 - The Google Cloud guide schedules the webhook retries
   (`/api/internal/webhooks`) as a daily Cloud Scheduler job, as `vercel.json`
   does on Vercel.
