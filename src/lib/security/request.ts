@@ -145,7 +145,10 @@ function warnUnconfiguredOnce(env: IpEnv) {
  * x-forwarded-for, after anything the visitor sent, so the first entry can
  * be forged and the last one cannot. A Google Cloud load balancer in front
  * of the service adds its own address after that: set TRUSTED_PROXY_HOPS=1
- * to step over it.
+ * to step over it. That is only safe once the service's ingress admits
+ * nothing but the load balancer: a request sent straight to run.app has no
+ * load balancer entry, so stepping over one would land on an address the
+ * visitor wrote.
  * https://cloud.google.com/run/docs/reference/container-contract#request-headers
  */
 function cloudRunAddress(value: string | null, env: IpEnv): string | null {

@@ -1,7 +1,5 @@
 import { Readable } from "node:stream";
 
-import { Storage } from "@google-cloud/storage";
-
 import { type EnvSource } from "../../utils/env.ts";
 import { ServiceConfigurationError } from "../service-config.ts";
 import {
@@ -17,6 +15,9 @@ import {
 // The client finds its own credentials (Application Default Credentials).
 // On Cloud Run that is the service's own service account, so no key file or
 // secret is involved; give that account Storage Object User on the bucket.
+//
+// The Google Cloud SDK is loaded on first use, so installs on other storage
+// never load it.
 
 /** The part of a GCS file this driver uses. Replaced by a fake in tests. */
 export type GcsFile = {
@@ -65,12 +66,22 @@ export function createGcsStorageService({
     throw new ServiceConfigurationError("storage", ["GCS_BUCKET"]);
   }
 
-  const resolvedBucket: GcsBucket =
-    bucket ?? new Storage().bucket(bucketName as string);
+  const name = bucket?.name ?? (bucketName as string);
+  let opened: Promise<GcsBucket> | undefined;
+
+  function getBucket(): Promise<GcsBucket> {
+    opened ??= bucket
+      ? Promise.resolve(bucket)
+      : import("@google-cloud/storage").then(({ Storage }) =>
+          new Storage().bucket(name),
+        );
+
+    return opened;
+  }
 
   async function readMetadata(key: string) {
     const normalizedKey = normalizeStorageKey(key);
-    const file = resolvedBucket.file(normalizedKey);
+    const file = (await getBucket()).file(normalizedKey);
 
     try {
       const [metadata] = await file.getMetadata();
@@ -91,13 +102,15 @@ export function createGcsStorageService({
 
   return {
     async deleteObject(key) {
-      await resolvedBucket
+      await (
+        await getBucket()
+      )
         .file(normalizeStorageKey(key))
         .delete({ ignoreNotFound: true });
     },
     async getObject(key) {
       const normalizedKey = normalizeStorageKey(key);
-      const file = resolvedBucket.file(normalizedKey);
+      const file = (await getBucket()).file(normalizedKey);
 
       try {
         const [[body], [metadata]] = await Promise.all([
@@ -107,7 +120,7 @@ export function createGcsStorageService({
 
         return {
           body: new Uint8Array(body),
-          bucketName: resolvedBucket.name,
+          bucketName: name,
           contentLength: body.byteLength,
           contentType: metadata.contentType,
           etag: metadata.etag,
@@ -129,7 +142,7 @@ export function createGcsStorageService({
       }
 
       return {
-        bucketName: resolvedBucket.name,
+        bucketName: name,
         contentLength: toLength(metadata.size),
         contentType: metadata.contentType,
         key: normalizedKey,
@@ -143,14 +156,14 @@ export function createGcsStorageService({
 
       if (!metadata) {
         return {
-          bucketName: resolvedBucket.name,
+          bucketName: name,
           exists: false,
           key: normalizedKey,
         };
       }
 
       return {
-        bucketName: resolvedBucket.name,
+        bucketName: name,
         contentLength: toLength(metadata.size),
         contentType: metadata.contentType,
         etag: metadata.etag,
@@ -162,16 +175,20 @@ export function createGcsStorageService({
       const normalizedKey = normalizeStorageKey(input.key);
 
       try {
-        await resolvedBucket.file(normalizedKey).save(Buffer.from(input.body), {
-          contentType: input.contentType,
-          // Writes only if there is no object under this key, and the
-          // bucket itself refuses the second of two writers that arrive
-          // together.
-          preconditionOpts: input.keepExisting
-            ? { ifGenerationMatch: 0 }
-            : undefined,
-          resumable: false,
-        });
+        await (
+          await getBucket()
+        )
+          .file(normalizedKey)
+          .save(Buffer.from(input.body), {
+            contentType: input.contentType,
+            // Writes only if there is no object under this key, and the
+            // bucket itself refuses the second of two writers that arrive
+            // together.
+            preconditionOpts: input.keepExisting
+              ? { ifGenerationMatch: 0 }
+              : undefined,
+            resumable: false,
+          });
       } catch (error) {
         // 412: an object is already stored here, which is what the caller
         // asked to be kept. Any other failure is still a failure.
@@ -181,7 +198,7 @@ export function createGcsStorageService({
       }
 
       return {
-        bucketName: resolvedBucket.name,
+        bucketName: name,
         key: normalizedKey,
       };
     },
