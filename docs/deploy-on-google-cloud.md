@@ -127,7 +127,7 @@ Step 6 gives it to the service as `SETUP_TOKEN`. Read it with `gcloud secrets ve
 
 ## 6. Create the service and the migration job
 
-Both are created now with Google's sample image, so the real settings are in place before the first build. The build in the next step replaces the image.
+Both are created now with Google's sample image, so the real settings are in place before the first build. The build in the next step replaces the service's image. `signudoc-migrate` itself is never run: each build copies it, with that build's image, into a job of its own (`signudoc-migrate-` and the start of the build's ID), runs that, and deletes it. Two builds that overlap then cannot run each other's migrations. To change a setting the migrations run with, change `signudoc-migrate`.
 
 ```bash
 export APP_URL="https://$SERVICE-$PROJECT_NUMBER.$REGION.run.app"
@@ -175,7 +175,7 @@ gcloud builds submit --config deploy/gcp/cloudbuild.yaml \
   --substitutions="_REGION=$REGION,_SERVICE=$SERVICE"
 ```
 
-The build ([`deploy/gcp/cloudbuild.yaml`](../deploy/gcp/cloudbuild.yaml)) makes the image from the [`Dockerfile`](../Dockerfile), runs the migration job against it (which creates the database tables), and deploys it. It stops before the deploy if a migration fails, so a revision never starts against a schema it does not understand.
+The build ([`deploy/gcp/cloudbuild.yaml`](../deploy/gcp/cloudbuild.yaml)) makes the image from the [`Dockerfile`](../Dockerfile), runs the migrations from it in a copy of `signudoc-migrate` (which creates the database tables), and deploys it. It stops before the deploy if a migration fails, so a revision never starts against a schema it does not understand.
 
 When it finishes, open `$APP_URL`. It takes you to a setup page, where you name your organization, give the email address people should write to for help, and create the first account. That account is the administrator.
 
@@ -291,7 +291,7 @@ gcloud builds submit --config deploy/gcp/cloudbuild.yaml \
   --substitutions="_REGION=$REGION,_SERVICE=$SERVICE"
 ```
 
-To deploy on every push instead, connect your repository in Cloud Build (Triggers, Create trigger), choose "Cloud Build configuration file", set it to `deploy/gcp/cloudbuild.yaml`, and select the `signudoc-build` service account.
+To deploy on every push instead, connect your repository in Cloud Build (Triggers, Create trigger), choose "Cloud Build configuration file", set it to `deploy/gcp/cloudbuild.yaml`, and select the `signudoc-build` service account. Two pushes close together start two builds, and whichever deploys last is the one that serves; if that is the older one, run the newer build again from Cloud Build's History.
 
 ## Settings
 
@@ -325,7 +325,7 @@ Prices change and differ by region: use the [Google Cloud pricing calculator](ht
 
 **The site shows an error right after the first deploy.** Open the logs: `gcloud run services logs read "$SERVICE" --region="$REGION" --limit=50`. A message naming a variable means a secret or setting from step 5 or 6 is missing.
 
-**The build stops at `run-migrations`.** Read the job's log: `gcloud run jobs executions list --job=signudoc-migrate --region="$REGION"`, then `gcloud logging read` for that execution, or open it in the console. The usual cause is the `signudoc-database-url-direct` secret: check that it is the direct (not `-pooler`) Neon string, that the role can create tables, and that the build account can run the job.
+**The build stops at `run-migrations`.** The failed build's copy of the job is kept so you can read its log: `gcloud run jobs list --region="$REGION"` shows it as `signudoc-migrate-` and the start of the build's ID. List its runs with `gcloud run jobs executions list --job=<that name> --region="$REGION"`, then `gcloud logging read` for that execution, or open it in the console. The usual cause is the `signudoc-database-url-direct` secret: check that it is the direct (not `-pooler`) Neon string, that the role can create tables, and that the build account can create and run jobs. Once it is fixed, delete the copy with `gcloud run jobs delete`.
 
 **`gcloud builds submit` is refused or cannot write logs.** The build account is missing a role from step 2, or your organization requires a logs bucket: the config already sends logs to Cloud Logging only (`CLOUD_LOGGING_ONLY`).
 

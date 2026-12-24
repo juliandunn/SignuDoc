@@ -27,6 +27,9 @@ release says when it does.
   to `x-forwarded-for`, which a visitor cannot forge. `TRUSTED_PROXY_HOPS=1`
   is for a load balancer in front, once the service's ingress is closed to
   everything but that load balancer.
+- Each Google Cloud build runs its migrations in its own copy of the
+  `signudoc-migrate` job, so two builds that overlap cannot run each other's
+  migrations.
 
 ## [0.10.0] - 2026-12-22
 
