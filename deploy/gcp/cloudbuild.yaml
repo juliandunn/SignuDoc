@@ -39,22 +39,27 @@ steps:
   # this build's image, so two builds that overlap cannot run each other's
   # migrations. The copy is deleted when the migrations succeed and kept
   # when they fail, so its log can be read.
-  - id: migrate
+  - id: migrate-settings
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
     entrypoint: bash
     args:
       - -ceu
       - |
-        build=$BUILD_ID
-        job="${_MIGRATE_JOB}-$${build:0:8}"
         gcloud run jobs describe "${_MIGRATE_JOB}" --region="${_REGION}" \
-          --format=json > migrate-base.json
-        python3 - "$$job" \
-          "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/signudoc:$BUILD_ID" <<'EOF'
+          --format=json > migrate-settings.json
+
+  # The gcloud image has no Python on its path, so the copy is written in
+  # Python's own image. Steps share the workspace, so the next step finds it.
+  - id: migrate
+    name: python:3.13-slim
+    entrypoint: python3
+    args:
+      - -c
+      - |
         import json, sys
 
-        name, image = sys.argv[1:]
-        base = json.load(open("migrate-base.json"))
+        base_name, build_id, image = sys.argv[1:]
+        base = json.load(open("migrate-settings.json"))
         spec = base["spec"]
         spec["template"]["spec"]["template"]["spec"]["containers"][0]["image"] = image
         server_set = ("run.googleapis.com/creator", "run.googleapis.com/lastModifier",
@@ -63,10 +68,13 @@ steps:
                        for key, value in base["metadata"].get("annotations", {}).items()
                        if key not in server_set}
         job = {"apiVersion": base["apiVersion"], "kind": "Job",
-               "metadata": {"name": name, "annotations": annotations}, "spec": spec}
+               "metadata": {"name": f"{base_name}-{build_id[:8]}",
+                            "annotations": annotations},
+               "spec": spec}
         json.dump(job, open("migrate-job.json", "w"))
-        EOF
-        gcloud run jobs replace migrate-job.json --region="${_REGION}"
+      - ${_MIGRATE_JOB}
+      - $BUILD_ID
+      - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPOSITORY}/signudoc:$BUILD_ID
 
   - id: run-migrations
     name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
@@ -76,6 +84,7 @@ steps:
       - |
         build=$BUILD_ID
         job="${_MIGRATE_JOB}-$${build:0:8}"
+        gcloud run jobs replace migrate-job.json --region="${_REGION}"
         gcloud run jobs execute "$$job" --region="${_REGION}" --wait
         gcloud run jobs delete "$$job" --region="${_REGION}" --quiet
 
