@@ -22,6 +22,9 @@ release says when it does.
   appended to `x-forwarded-for`, which a visitor cannot forge.
   `TRUSTED_PROXY_HOPS=1` is for a load balancer in front, once the service's
   ingress is closed to everything but that load balancer.
+- Each Google Cloud build runs its migrations in its own copy of the
+  `signudoc-migrate` job, so two builds that overlap cannot run each other's
+  migrations.
 - The Google Cloud guide schedules the webhook retries
   (`/api/internal/webhooks`) as a daily Cloud Scheduler job, as `vercel.json`
   does on Vercel.
